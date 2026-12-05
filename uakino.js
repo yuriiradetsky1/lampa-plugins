@@ -24,7 +24,6 @@
     }
 
     function fetchAshdiStream(iframeUrl, network, onSuccess, onError) {
-        // 1. Прямий запит з українського IP пристрою (працює в Lampa на Apple TV / ПК)
         network.silent(iframeUrl, function (html) {
             var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
             if (stream) {
@@ -38,7 +37,6 @@
             dataType: 'text'
         });
 
-        // 2. Резерв через CORS-проксі, якщо клієнтський WebView блокує cross-origin запит
         function tryProxyFallback() {
             var proxyUrl = 'https://api.allorigins.win/raw?url=' + encodeURIComponent(iframeUrl);
             network.silent(proxyUrl, function (html) {
@@ -279,7 +277,26 @@
         };
     }
 
+    function openUAKino(movie) {
+        Lampa.Activity.push({
+            url: '',
+            title: 'UAKino — ' + (movie.title || movie.name),
+            component: 'uakino_online',
+            movie: movie,
+            page: 1
+        });
+    }
+
     function initPlugin() {
+        Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
+        Lampa.Manifest.plugins.push({
+            type: 'video',
+            version: '1.1.0',
+            name: 'UAKino Online',
+            description: 'Перегляд фільмів та серіалів з UAKino українською',
+            component: 'uakino_online'
+        });
+
         Lampa.Component.add('uakino_online', UAKinoComponent);
 
         Lampa.Listener.follow('full', function (e) {
@@ -287,22 +304,18 @@
                 var render = e.object.activity.render();
                 if (render.find('.view--uakino').length) return;
 
-                var btn = $('<div class="full-start__button selector view--uakino" style="background: rgba(255, 193, 7, 0.15); border: 1px solid rgba(255, 193, 7, 0.4);">' +
-                    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right: 0.5em;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>' +
+                var btn = $('<div class="full-start__button selector view--uakino" style="background: rgba(255, 193, 7, 0.18); border: 1px solid rgba(255, 193, 7, 0.45);">' +
+                    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>' +
                     '<span>UAKino</span>' +
                     '</div>');
 
                 btn.on('hover:enter', function () {
-                    Lampa.Activity.push({
-                        url: '',
-                        title: 'UAKino — ' + (e.data.movie.title || e.data.movie.name),
-                        component: 'uakino_online',
-                        movie: e.data.movie,
-                        page: 1
-                    });
+                    openUAKino(e.data.movie);
                 });
 
-                render.find('.full-start__buttons').append(btn);
+                var container = render.find('.full-start-new__buttons');
+                if (!container.length) container = render.find('.full-start__buttons');
+                container.append(btn);
             }
         });
     }
