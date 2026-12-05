@@ -41,7 +41,7 @@
     function mapCard(item, idx, catPrefix) {
         var isTv = item.url && (item.url.indexOf('/seriesss/') !== -1 || item.url.indexOf('/animeukr/') !== -1);
         var urlIdMatch = item.url && item.url.match(/\/(\d+)-/);
-        var numericId = urlIdMatch ? parseInt(urlIdMatch[1], 10) : (9000000 + (catPrefix || 0) * 100 + idx);
+        var numericId = urlIdMatch ? parseInt(urlIdMatch[1], 10) : (100000 + (catPrefix || 0) * 100 + idx);
 
         var card = {
             id: numericId,
@@ -57,8 +57,8 @@
             release_date: item.year ? item.year + '-01-01' : '2025-01-01',
             first_air_date: isTv ? (item.year ? item.year + '-01-01' : '2025-01-01') : '',
             vote_average: 0,
-            countries: [],
-            production_countries: [],
+            countries: ['UAKino'],
+            production_countries: [{ name: 'UAKino' }],
             genres: [],
             uakino_url: item.url,
             media_type: isTv ? 'tv' : 'movie'
@@ -144,7 +144,7 @@
                 var baseCard = params.card || {};
                 var stored = CARDS_STORE[params.id] || CARDS_STORE[baseCard.id] || {};
                 var movie = Object.assign({
-                    id: params.id || baseCard.id || 9000001,
+                    id: params.id || baseCard.id || 100001,
                     source: 'uakino',
                     title: 'UAKino',
                     name: 'UAKino',
@@ -156,13 +156,13 @@
                     release_date: '2025-01-01',
                     first_air_date: '2025-01-01',
                     vote_average: 0,
-                    countries: [],
-                    production_countries: [],
+                    countries: ['UAKino'],
+                    production_countries: [{ name: 'UAKino' }],
                     genres: []
                 }, stored, baseCard);
 
-                movie.countries = Array.isArray(movie.countries) ? movie.countries : [];
-                movie.production_countries = Array.isArray(movie.production_countries) ? movie.production_countries : [];
+                movie.countries = ['UAKino'];
+                movie.production_countries = [{ name: 'UAKino' }];
                 movie.genres = Array.isArray(movie.genres) ? movie.genres : [];
 
                 done({
@@ -289,10 +289,28 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '4.1.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '4.2.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
+
+        // Перехоплюємо відкриття картки з джерела uakino, щоб одразу відкривати озвучки та серії
+        Lampa.Listener.follow('activity', function (e) {
+            if (e.type === 'start' && e.component === 'full' && e.object && e.object.source === 'uakino') {
+                var card = e.object.card || CARDS_STORE[e.object.id];
+                if (card) {
+                    setTimeout(function () {
+                        Lampa.Activity.replace({
+                            url: '',
+                            title: 'UAKino — ' + (card.title || card.name),
+                            component: 'uakino_online',
+                            movie: card,
+                            page: 1
+                        });
+                    }, 10);
+                }
+            }
+        });
 
         var addMenu = function () {
             var list = $('.menu .menu__list').eq(0);
