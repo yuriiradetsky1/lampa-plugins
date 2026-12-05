@@ -6,9 +6,16 @@
     function extractM3u8FromHtml(html) {
         if (!html) return '';
 
+        // 1. Стандартний Playerjs: file:"https://...m3u8" або file:'https://...m3u8'
         var fileMatch = html.match(/file\s*:\s*["']([^"']+\.m3u8[^"']*)["']/i);
-        if (fileMatch) return fileMatch[1].replace(/\\\//g, '/');
+        if (fileMatch) {
+            var clean = fileMatch[1].replace(/\\\//g, '/');
+            // Якщо формат якості типу "[1080p]https://...,[720p]https://..."
+            var multiQual = clean.match(/https?:\/\/[^\s,"'<>]+\.m3u8[^\s,"'<>]*/i);
+            return multiQual ? multiQual[0] : clean;
+        }
 
+        // 2. Плейлист у вигляді JSON-масиву
         var jsonMatch = html.match(/file\s*:\s*'(\[\{[\s\S]*?\}\])'/i)
                      || html.match(/file\s*:\s*"(\[\{[\s\S]*?\}\])"/i);
         if (jsonMatch) {
@@ -19,39 +26,56 @@
             } catch (e) {}
         }
 
+        // 3. Будь-яке пряме посилання на .m3u8 у коді сторінки
         var rawMatch = html.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
         return rawMatch ? rawMatch[0].replace(/\\\//g, '/') : '';
     }
 
     function fetchAshdiStream(iframeUrl, network, onSuccess, onError) {
-        network.silent(iframeUrl, function (html) {
-            var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
-            if (stream) {
-                onSuccess(stream);
-            } else {
-                tryProxyFallback();
+        var attempts = [
+            // Спроба 1: Прямий запит через нативний мережевий шар Lampa (працює на Apple TV без CORS)
+            function (next) {
+                network.native(iframeUrl, function (html) {
+                    var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
+                    stream ? onSuccess(stream) : next();
+                }, next, false, { dataType: 'text' });
+            },
+            // Спроба 2: Через CORS-проксі corsproxy.io
+            function (next) {
+                var url = 'https://corsproxy.io/?' + encodeURIComponent(iframeUrl);
+                network.silent(url, function (html) {
+                    var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
+                    stream ? onSuccess(stream) : next();
+                }, next, false, { dataType: 'text' });
+            },
+            // Спроба 3: Через проксі codetabs
+            function (next) {
+                var url = 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(iframeUrl);
+                network.silent(url, function (html) {
+                    var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
+                    stream ? onSuccess(stream) : next();
+                }, next, false, { dataType: 'text' });
+            },
+            // Спроба 4: Через Worker (на випадок плеєрів без геоблоку, як-от Tortuga)
+            function (next) {
+                var url = WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframeUrl);
+                network.silent(url, function (data) {
+                    data && data.stream ? onSuccess(data.stream) : next();
+                }, next);
             }
-        }, function () {
-            tryProxyFallback();
-        }, false, {
-            dataType: 'text'
-        });
+        ];
 
-        function tryProxyFallback() {
-            var proxyUrl = 'https://api.allorigins.win/raw?url=' + encodeURIComponent(iframeUrl);
-            network.silent(proxyUrl, function (html) {
-                var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
-                if (stream) {
-                    onSuccess(stream);
-                } else {
-                    onError();
-                }
-            }, function () {
+        function runAttempt(index) {
+            if (index >= attempts.length) {
                 onError();
-            }, false, {
-                dataType: 'text'
+                return;
+            }
+            attempts[index](function () {
+                runAttempt(index + 1);
             });
         }
+
+        runAttempt(0);
     }
 
     function UAKinoComponent(object) {
@@ -291,7 +315,7 @@
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
         Lampa.Manifest.plugins.push({
             type: 'video',
-            version: '1.1.0',
+            version: '1.2.0',
             name: 'UAKino Online',
             description: 'Перегляд фільмів та серіалів з UAKino українською',
             component: 'uakino_online'
