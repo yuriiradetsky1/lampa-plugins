@@ -70,15 +70,18 @@
         runAttempt(0);
     }
 
-    // 1. ГОЛОВНИЙ КАТАЛОГ UAKINO (ТІЛЬКИ ФІЛЬМИ ТА СЕРІАЛИ З САЙТУ)
+    // 1. КАТАЛОГ САЙТУ UAKINO (ВКЛАДКИ + СІТКА ПОСТЕРІВ)
     function UAKinoCatalogComponent(object) {
         var network = new Lampa.Reguest();
-        var scroll = new Lampa.Scroll({ mask: true, over: true, step: 250 });
-        var items = [];
-        var active = 0;
+        var scroll = new Lampa.Scroll({ mask: true, over: true });
+        var header = $('<div style="display: flex; flex-wrap: wrap; gap: 0.6em; padding: 1em 1.5em 0.5em 1.5em;"></div>');
+        var grid = $('<div style="display: flex; flex-wrap: wrap; padding: 0.5em 1em 2em 1em;"></div>');
+        var last;
+        var currentCat = object.cat || 'main';
+        var currentPage = 1;
 
         var categories = [
-            { id: 'main', title: 'Останні оновлення на UAKino' },
+            { id: 'main', title: 'Останні оновлення' },
             { id: 'films', title: 'Фільми' },
             { id: 'series', title: 'Серіали' },
             { id: 'cartoons', title: 'Мультфільми' },
@@ -86,172 +89,60 @@
         ];
 
         this.create = function () {
-            var _this = this;
-            this.activity.loader(true);
-
-            var loaded = 0;
-            var rowsData = {};
-
-            categories.forEach(function (cat) {
-                var url = WORKER_URL + '/?action=catalog&cat=' + cat.id + '&page=1';
-                network.silent(url, function (data) {
-                    rowsData[cat.id] = (data && data.results) ? data.results : [];
-                    checkDone();
-                }, function () {
-                    rowsData[cat.id] = [];
-                    checkDone();
-                });
-            });
-
-            function checkDone() {
-                loaded++;
-                if (loaded === categories.length) {
-                    _this.activity.loader(false);
-                    _this.buildRows(rowsData);
-                }
-            }
-
+            this.renderTabs();
+            this.loadCatalog(currentCat, 1, true);
             return this.render();
         };
 
-        this.buildRows = function (rowsData) {
-            scroll.clear();
-            items = [];
+        this.renderTabs = function () {
+            var _this = this;
+            header.empty();
 
             categories.forEach(function (cat) {
-                var list = rowsData[cat.id] || [];
-                if (!list.length) return;
+                var isActive = cat.id === currentCat;
+                var tab = $('<div class="selector" style="padding: 0.6em 1.2em; border-radius: 0.5em; font-weight: bold; background: ' + (isActive ? 'rgba(255, 193, 7, 0.35)' : 'rgba(255, 255, 255, 0.08)') + '; border: 1px solid ' + (isActive ? 'rgba(255, 193, 7, 0.8)' : 'transparent') + ';">' + cat.title + '</div>');
 
-                var line = new Lampa.InteractionLine({
-                    title: cat.title
+                tab.on('hover:enter', function () {
+                    currentCat = cat.id;
+                    currentPage = 1;
+                    _this.renderTabs();
+                    _this.loadCatalog(currentCat, 1, true);
+                }).on('hover:focus', function (e) {
+                    last = e.target;
+                    scroll.update($(e.target), true);
                 });
 
-                var cards = list.map(function (movie) {
-                    return {
-                        title: movie.title,
-                        original_title: movie.title,
-                        release_date: movie.year ? movie.year + '-01-01' : '',
-                        poster: movie.poster,
-                        img: movie.poster,
-                        uakino_url: movie.url,
-                        quality: movie.quality
-                    };
-                });
-
-                line.create();
-                line.append(cards);
-
-                line.onSelect = function (cardData) {
-                    Lampa.Activity.push({
-                        url: cardData.uakino_url,
-                        title: 'UAKino — ' + cardData.title,
-                        component: 'uakino_online',
-                        movie: {
-                            title: cardData.title,
-                            poster: cardData.poster
-                        },
-                        directUrl: cardData.uakino_url,
-                        page: 1
-                    });
-                };
-
-                line.onMore = function () {
-                    Lampa.Activity.push({
-                        url: cat.id,
-                        title: 'UAKino — ' + cat.title,
-                        component: 'uakino_category',
-                        cat: cat.id,
-                        page: 1
-                    });
-                };
-
-                scroll.append(line.render());
-                items.push(line);
+                header.append(tab);
             });
-
-            if (!items.length) {
-                scroll.append($('<div style="padding: 2em; text-align: center; opacity: 0.7; font-size: 1.2em;">Не вдалося завантажити каталог UAKino</div>'));
-            }
-
-            this.start();
         };
 
-        this.start = function () {
-            Lampa.Controller.add('content', {
-                toggle: function () {
-                    Lampa.Controller.collectionSet(scroll.render());
-                    if (items.length && items[active]) {
-                        items[active].toggle();
-                    }
-                },
-                up: function () {
-                    if (active > 0) {
-                        active--;
-                        scroll.update(items[active].render(), true);
-                        items[active].toggle();
-                    } else {
-                        Lampa.Controller.toggle('head');
-                    }
-                },
-                down: function () {
-                    if (active < items.length - 1) {
-                        active++;
-                        scroll.update(items[active].render(), true);
-                        items[active].toggle();
-                    }
-                },
-                left: function () {
-                    Lampa.Controller.toggle('menu');
-                },
-                back: function () {
-                    Lampa.Activity.backward();
-                }
-            });
-            Lampa.Controller.toggle('content');
-        };
-
-        this.pause = function () {};
-        this.stop = function () {};
-        this.render = function () {
-            return scroll.render();
-        };
-        this.destroy = function () {
-            network.clear();
-            items.forEach(function (i) { i.destroy(); });
-            scroll.destroy();
-        };
-    }
-
-    // 2. ПОВНА СІТКА КАТЕГОРІЇ (ПРИ НАТИСКАННІ "ЩЕ")
-    function UAKinoCategoryComponent(object) {
-        var network = new Lampa.Reguest();
-        var scroll = new Lampa.Scroll({ mask: true, over: true });
-        var body = $('<div class="category-full" style="display: flex; flex-wrap: wrap; padding: 1em;"></div>');
-        var page = 1;
-        var last;
-
-        this.create = function () {
-            this.loadPage(page);
-            return this.render();
-        };
-
-        this.loadPage = function (p) {
+        this.loadCatalog = function (cat, page, clearGrid) {
             var _this = this;
             this.activity.loader(true);
-            var url = WORKER_URL + '/?action=catalog&cat=' + (object.cat || 'main') + '&page=' + p;
+            if (clearGrid) grid.empty();
+
+            var url = WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page;
 
             network.silent(url, function (data) {
                 _this.activity.loader(false);
                 var list = (data && data.results) ? data.results : [];
 
+                grid.find('.uakino-more-btn').remove();
+
+                if (!list.length && clearGrid) {
+                    grid.append($('<div style="padding: 2em; width: 100%; text-align: center; opacity: 0.7;">Нічого не знайдено</div>'));
+                    _this.start();
+                    return;
+                }
+
                 list.forEach(function (movie) {
-                    var card = $('<div class="card selector" style="width: 14em; margin: 0.7em; cursor: pointer;">' +
-                        '<div class="card__view" style="position: relative; padding-bottom: 145%; border-radius: 0.6em; overflow: hidden; background: rgba(255,255,255,0.08);">' +
+                    var card = $('<div class="selector" style="width: 13.5em; margin: 0.6em; cursor: pointer;">' +
+                        '<div style="position: relative; padding-bottom: 145%; border-radius: 0.6em; overflow: hidden; background: rgba(255,255,255,0.08);">' +
                         '<img src="' + movie.poster + '" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover;" />' +
-                        (movie.quality ? '<div style="position: absolute; top: 0.5em; right: 0.5em; background: rgba(0,0,0,0.75); padding: 0.2em 0.5em; border-radius: 0.3em; font-size: 0.8em;">' + movie.quality + '</div>' : '') +
+                        (movie.quality ? '<div style="position: absolute; top: 0.5em; right: 0.5em; background: rgba(0,0,0,0.8); padding: 0.2em 0.5em; border-radius: 0.3em; font-size: 0.8em;">' + movie.quality + '</div>' : '') +
                         '</div>' +
-                        '<div class="card__title" style="margin-top: 0.5em; font-size: 1em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' + movie.title + '</div>' +
-                        '<div class="card__age" style="font-size: 0.85em; opacity: 0.6;">' + (movie.year || '') + '</div>' +
+                        '<div style="margin-top: 0.5em; font-size: 1em; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">' + movie.title + '</div>' +
+                        '<div style="font-size: 0.85em; opacity: 0.6;">' + (movie.year || 'UAKino') + '</div>' +
                         '</div>');
 
                     card.on('hover:enter', function () {
@@ -268,12 +159,28 @@
                         scroll.update($(e.target), true);
                     });
 
-                    body.append(card);
+                    grid.append(card);
                 });
+
+                if (list.length >= 10) {
+                    var moreBtn = $('<div class="selector uakino-more-btn" style="width: 100%; margin: 1em 0.6em; padding: 1em; text-align: center; background: rgba(255,255,255,0.1); border-radius: 0.5em; font-weight: bold;">Завантажити ще (сторінка ' + (page + 1) + ')</div>');
+                    moreBtn.on('hover:enter', function () {
+                        currentPage++;
+                        _this.loadCatalog(currentCat, currentPage, false);
+                    }).on('hover:focus', function (e) {
+                        last = e.target;
+                        scroll.update($(e.target), true);
+                    });
+                    grid.append(moreBtn);
+                }
 
                 _this.start();
             }, function () {
                 _this.activity.loader(false);
+                if (clearGrid) {
+                    grid.append($('<div style="padding: 2em; width: 100%; text-align: center; opacity: 0.7;">Помилка завантаження каталогу UAKino</div>'));
+                }
+                _this.start();
             });
         };
 
@@ -303,7 +210,8 @@
         this.pause = function () {};
         this.stop = function () {};
         this.render = function () {
-            scroll.append(body);
+            scroll.append(header);
+            scroll.append(grid);
             return scroll.render();
         };
         this.destroy = function () {
@@ -312,7 +220,7 @@
         };
     }
 
-    // 3. ВИБІР ОЗВУЧОК І СЕРІЙ
+    // 2. КОМПОНЕНТ ВИБОРУ ОЗВУЧОК І СЕРІЙ
     function UAKinoComponent(object) {
         var network = new Lampa.Reguest();
         var scroll = new Lampa.Scroll({ mask: true, over: true });
@@ -537,19 +445,9 @@
         };
     }
 
-    function initPlugin() {
-        Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({
-            type: 'video',
-            version: '2.0.0',
-            name: 'UAKino Online',
-            description: 'Каталог та перегляд фільмів і серіалів з UAKino',
-            component: 'uakino_catalog'
-        });
-
-        Lampa.Component.add('uakino_catalog', UAKinoCatalogComponent);
-        Lampa.Component.add('uakino_category', UAKinoCategoryComponent);
-        Lampa.Component.add('uakino_online', UAKinoComponent);
+    function addMenuButton() {
+        var menuList = $('.menu .menu__list').eq(0);
+        if (!menuList.length || menuList.find('[data-action="uakino_catalog"]').length) return;
 
         var menuItem = $('<li class="menu__item selector" data-action="uakino_catalog">' +
             '<div class="menu__ico">' +
@@ -561,13 +459,31 @@
         menuItem.on('hover:enter', function () {
             Lampa.Activity.push({
                 url: '',
-                title: 'UAKino — Головна',
+                title: 'UAKino — Каталог',
                 component: 'uakino_catalog',
                 page: 1
             });
         });
 
-        $('.menu .menu__list').eq(0).prepend(menuItem);
+        menuList.prepend(menuItem);
+    }
+
+    function initPlugin() {
+        Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
+        Lampa.Manifest.plugins.push({
+            type: 'video',
+            version: '2.1.0',
+            name: 'UAKino Online',
+            description: 'Каталог та перегляд фільмів і серіалів з UAKino',
+            component: 'uakino_catalog'
+        });
+
+        Lampa.Component.add('uakino_catalog', UAKinoCatalogComponent);
+        Lampa.Component.add('uakino_online', UAKinoComponent);
+
+        addMenuButton();
+        setTimeout(addMenuButton, 1000);
+        setTimeout(addMenuButton, 3000);
 
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
