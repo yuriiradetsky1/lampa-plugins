@@ -23,19 +23,50 @@
             var q = clean.match(/https?:\/\/[^\s,"'<>]+\.m3u8[^\s,"'<>]*/i);
             return q ? q[0] : clean;
         }
+        var jsonMatch = html.match(/file\s*:\s*'(\[\{[\s\S]*?\}\])'/i)
+                     || html.match(/file\s*:\s*"(\[\{[\s\S]*?\}\])"/i);
+        if (jsonMatch) {
+            try {
+                var parsed = JSON.parse(jsonMatch[1]);
+                var first = parsed[0] && (parsed[0].file || (parsed[0].folder && parsed[0].folder[0] && parsed[0].folder[0].file));
+                if (first) return first.replace(/\\\//g, '/');
+            } catch (e) {}
+        }
         var raw = html.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
         return raw ? raw[0].replace(/\\\//g, '/') : '';
     }
 
     function getStream(iframe, net, ok, fail) {
-        net.native(iframe, function (html) {
-            var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
-            if (s) return ok(s);
-            net.silent('https://corsproxy.io/?' + encodeURIComponent(iframe), function (h2) {
-                var s2 = extractM3u8(typeof h2 === 'string' ? h2 : JSON.stringify(h2));
-                s2 ? ok(s2) : fail();
-            }, fail, false, { dataType: 'text' });
-        }, fail, false, { dataType: 'text' });
+        var attempts = [
+            function (next) {
+                net.native(iframe, function (html) {
+                    var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
+                    s ? ok(s) : next();
+                }, next, false, { dataType: 'text' });
+            },
+            function (next) {
+                net.silent(WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
+                    d && d.stream ? ok(d.stream) : next();
+                }, next);
+            },
+            function (next) {
+                net.silent('https://corsproxy.io/?' + encodeURIComponent(iframe), function (html) {
+                    var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
+                    s ? ok(s) : next();
+                }, next, false, { dataType: 'text' });
+            },
+            function (next) {
+                net.silent('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(iframe), function (html) {
+                    var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
+                    s ? ok(s) : next();
+                }, next, false, { dataType: 'text' });
+            }
+        ];
+
+        (function run(idx) {
+            if (idx >= attempts.length) return fail();
+            attempts[idx](function () { run(idx + 1); });
+        })(0);
     }
 
     function mapCard(item, idx, catPrefix) {
@@ -50,6 +81,7 @@
             name: item.title,
             original_title: item.title,
             original_name: item.title,
+            tagline: '',
             overview: item.overview || 'Доступно для перегляду українською на UAKino',
             poster: item.poster,
             img: item.poster,
@@ -60,6 +92,7 @@
             countries: ['UAKino'],
             production_countries: [{ name: 'UAKino' }],
             genres: [],
+            seasons: [],
             uakino_url: item.url,
             media_type: isTv ? 'tv' : 'movie'
         };
@@ -150,6 +183,7 @@
                     name: 'UAKino',
                     original_title: '',
                     original_name: '',
+                    tagline: '',
                     overview: '',
                     poster: '',
                     img: '',
@@ -158,12 +192,15 @@
                     vote_average: 0,
                     countries: ['UAKino'],
                     production_countries: [{ name: 'UAKino' }],
-                    genres: []
+                    genres: [],
+                    seasons: []
                 }, stored, baseCard);
 
                 movie.countries = ['UAKino'];
                 movie.production_countries = [{ name: 'UAKino' }];
                 movie.genres = Array.isArray(movie.genres) ? movie.genres : [];
+                movie.seasons = Array.isArray(movie.seasons) ? movie.seasons : [];
+                movie.tagline = movie.tagline || '';
 
                 done({
                     movie: movie,
@@ -289,25 +326,22 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '4.2.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '4.3.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
 
-        // Перехоплюємо відкриття картки з джерела uakino, щоб одразу відкривати озвучки та серії
         Lampa.Listener.follow('activity', function (e) {
             if (e.type === 'start' && e.component === 'full' && e.object && e.object.source === 'uakino') {
                 var card = e.object.card || CARDS_STORE[e.object.id];
                 if (card) {
-                    setTimeout(function () {
-                        Lampa.Activity.replace({
-                            url: '',
-                            title: 'UAKino — ' + (card.title || card.name),
-                            component: 'uakino_online',
-                            movie: card,
-                            page: 1
-                        });
-                    }, 10);
+                    Lampa.Activity.replace({
+                        url: '',
+                        title: 'UAKino — ' + (card.title || card.name),
+                        component: 'uakino_online',
+                        movie: card,
+                        page: 1
+                    });
                 }
             }
         });
