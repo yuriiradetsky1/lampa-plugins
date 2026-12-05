@@ -1,7 +1,6 @@
 (function () {
     'use strict';
 
-    // Автоочищення переповненого кешу плагінів та сторінок у tvOS localStorage
     try {
         var keysToRemove = [];
         for (var i = 0; i < localStorage.length; i++) {
@@ -206,7 +205,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '3.2.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '3.3.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_online', PlayerView);
 
