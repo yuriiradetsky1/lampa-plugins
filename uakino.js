@@ -43,13 +43,6 @@
                 }, next, false, { dataType: 'text' });
             },
             function (next) {
-                var url = 'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(iframeUrl);
-                network.silent(url, function (html) {
-                    var stream = extractM3u8FromHtml(typeof html === 'string' ? html : JSON.stringify(html));
-                    stream ? onSuccess(stream) : next();
-                }, next, false, { dataType: 'text' });
-            },
-            function (next) {
                 var url = WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframeUrl);
                 network.silent(url, function (data) {
                     data && data.stream ? onSuccess(data.stream) : next();
@@ -70,65 +63,19 @@
         runAttempt(0);
     }
 
-    // Локальний парсер HTML на випадок, якщо запит іде напряму з українського IP Apple TV
-    function parseUAKinoHtmlClient(html) {
-        var results = [];
-        if (!html || typeof html !== 'string') return results;
-
-        var doc;
-        try {
-            doc = new DOMParser().parseFromString(html, 'text/html');
-        } catch (e) {
-            return results;
-        }
-
-        var cards = doc.querySelectorAll('.movie-item, .shortstory');
-        for (var i = 0; i < cards.length; i++) {
-            var card = cards[i];
-            var linkEl = card.querySelector('a.movie-title, a.short-title, a[href*=".html"]');
-            if (!linkEl) continue;
-
-            var href = linkEl.getAttribute('href') || '';
-            if (href.indexOf('http') !== 0) href = 'https://uakino.best' + href;
-
-            var title = (linkEl.textContent || '').trim();
-            var imgEl = card.querySelector('img');
-            var poster = imgEl ? (imgEl.getAttribute('data-src') || imgEl.getAttribute('src') || '') : '';
-            if (poster && poster.indexOf('http') !== 0) poster = 'https://uakino.best' + poster;
-
-            var descEl = card.querySelector('.movie-desc, .short-desc');
-            var overview = descEl ? (descEl.textContent || '').trim() : '';
-
-            var yearMatch = (card.textContent || '').match(/(?:Рік виходу|Рік)[^\d]{0,20}(\d{4})/i);
-            var year = yearMatch ? yearMatch[1] : '';
-
-            if (title && href) {
-                results.push({
-                    title: title,
-                    url: href,
-                    poster: poster,
-                    year: year,
-                    overview: overview
-                });
-            }
-        }
-        return results;
-    }
-
-    // Перетворення елемента UAKino у стандартну картку Lampa
+    // Компактна картка без зайвого тексту, щоб не перевищувати ліміт 5 МБ localStorage на Apple TV
     function mapToLampaCard(item, index) {
         var isSeries = item.url && (item.url.indexOf('/seriesss/') !== -1 || item.url.indexOf('/animeukr/') !== -1);
         return {
-            id: 9000000 + index + Math.floor(Math.random() * 10000),
+            id: 9000000 + index,
             source: 'uakino',
             title: item.title,
             name: item.title,
             original_title: item.title,
             original_name: item.title,
-            overview: item.overview || 'Доступно для перегляду українською на UAKino',
+            overview: '',
             poster: item.poster,
             img: item.poster,
-            backdrop_path: '',
             release_date: item.year ? item.year + '-01-01' : '',
             first_air_date: isSeries && item.year ? item.year + '-01-01' : '',
             vote_average: 0,
@@ -137,39 +84,20 @@
         };
     }
 
-    // Отримання категорії (через Worker із резервом напряму з пристрою)
     function fetchCategoryData(cat, page, network, onSuccess) {
         var workerUrl = WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page;
 
         network.silent(workerUrl, function (data) {
             if (data && data.results && data.results.length) {
-                onSuccess(data.results.map(mapToLampaCard));
+                onSuccess(data.results.slice(0, 18).map(mapToLampaCard));
             } else {
-                fallbackDirect();
+                onSuccess([]);
             }
         }, function () {
-            fallbackDirect();
+            onSuccess([]);
         });
-
-        function fallbackDirect() {
-            var paths = {
-                main: '/ua/',
-                films: '/ua/filmy/',
-                series: '/ua/seriesss/',
-                cartoons: '/ua/cartoon/',
-                anime: '/ua/animeukr/'
-            };
-            var directUrl = 'https://uakino.best' + (paths[cat] || '/ua/') + (page > 1 ? 'page/' + page + '/' : '');
-            network.native(directUrl, function (html) {
-                var parsed = parseUAKinoHtmlClient(html);
-                onSuccess(parsed.map(mapToLampaCard));
-            }, function () {
-                onSuccess([]);
-            }, false, { dataType: 'text' });
-        }
     }
 
-    // Офіційне джерело даних для рідних екранів Lampa (main та category)
     function createUAKinoSource() {
         var network = new Lampa.Reguest();
 
@@ -206,7 +134,7 @@
                     });
                 });
             },
-            category: function (params, oncomplite, onerror) {
+            category: function (params, oncomplite) {
                 var cat = params.url || 'main';
                 var page = params.page || 1;
 
@@ -218,7 +146,7 @@
                     });
                 });
             },
-            full: function (params, oncomplite, onerror) {
+            full: function (params, oncomplite) {
                 var movie = params.card || {};
                 oncomplite({
                     movie: movie,
@@ -234,7 +162,6 @@
         };
     }
 
-    // Компонент вибору озвучок і серій
     function UAKinoPlayerComponent(object) {
         var network = new Lampa.Reguest();
         var scroll = new Lampa.Scroll({ mask: true, over: true });
@@ -487,16 +414,24 @@
     }
 
     function initPlugin() {
+        // Очищаємо старий переповнений кеш сторінок у localStorage Apple TV
+        try {
+            for (var key in localStorage) {
+                if (key.indexOf('cache_') === 0 || key.indexOf('online_') === 0) {
+                    localStorage.removeItem(key);
+                }
+            }
+        } catch (e) {}
+
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
         Lampa.Manifest.plugins.push({
             type: 'video',
-            version: '3.0.0',
+            version: '3.1.0',
             name: 'UAKino Online',
             description: 'Рідний каталог та перегляд фільмів і серіалів з UAKino',
             component: 'uakino_online'
         });
 
-        // Реєструємо UAKino як офіційне джерело каталогу Lampa
         if (Lampa.Api && Lampa.Api.sources) {
             Lampa.Api.sources.uakino = createUAKinoSource();
         }
@@ -507,7 +442,6 @@
         setTimeout(addMenuButton, 1000);
         setTimeout(addMenuButton, 3000);
 
-        // Кнопка UAKino у картці фільму без ламання фокусу пульта
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
                 var render = e.object.activity.render();
