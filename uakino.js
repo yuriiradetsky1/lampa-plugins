@@ -15,6 +15,40 @@
     var WORKER_URL = 'https://winter-breeze-5fcb.yuriiradetskyi.workers.dev';
     var CARDS_STORE = {};
 
+    // Нативний запит для Apple TV (обходить блокування Protocol - file: у tvOS WebView)
+    function smartJsonRequest(net, url, onOk, onErr) {
+        var isNativeEnv = (window.location && window.location.protocol === 'file:') || (window.Lampa && Lampa.Platform && Lampa.Platform.is && Lampa.Platform.is('apple_tv'));
+
+        function parseSafe(resp) {
+            if (!resp) return null;
+            if (typeof resp === 'object') return resp;
+            try { return JSON.parse(resp); } catch (e) { return null; }
+        }
+
+        if (isNativeEnv && net.native) {
+            net.native(url, function (raw) {
+                var parsed = parseSafe(raw);
+                if (parsed) onOk(parsed);
+                else {
+                    net.silent(url, function (d) {
+                        var p2 = parseSafe(d);
+                        p2 ? onOk(p2) : onErr();
+                    }, onErr);
+                }
+            }, function () {
+                net.silent(url, function (d) {
+                    var p2 = parseSafe(d);
+                    p2 ? onOk(p2) : onErr();
+                }, onErr);
+            }, false, { dataType: 'text' });
+        } else {
+            net.silent(url, function (d) {
+                var parsed = parseSafe(d);
+                parsed ? onOk(parsed) : onErr();
+            }, onErr);
+        }
+    }
+
     function extractM3u8(html) {
         if (!html) return '';
         var m = html.match(/file\s*:\s*["']([^"']+\.m3u8[^"']*)["']/i);
@@ -45,18 +79,12 @@
                 }, next, false, { dataType: 'text' });
             },
             function (next) {
-                net.silent(WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
+                smartJsonRequest(net, WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
                     d && d.stream ? ok(d.stream) : next();
                 }, next);
             },
             function (next) {
                 net.silent('https://corsproxy.io/?' + encodeURIComponent(iframe), function (html) {
-                    var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
-                    s ? ok(s) : next();
-                }, next, false, { dataType: 'text' });
-            },
-            function (next) {
-                net.silent('https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(iframe), function (html) {
                     var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
                     s ? ok(s) : next();
                 }, next, false, { dataType: 'text' });
@@ -102,7 +130,7 @@
     }
 
     function fetchCat(cat, page, net, cb, catPrefix) {
-        net.silent(WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page, function (d) {
+        smartJsonRequest(net, WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page, function (d) {
             cb(d && d.results ? d.results.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }) : []);
         }, function () { cb([]); });
     }
@@ -232,7 +260,7 @@
             var q = [m.title, m.name, m.original_title, m.original_name].filter(Boolean);
             (function next(i) {
                 if (i >= q.length) return _this.empty('На UAKino не знайдено');
-                net.silent(WORKER_URL + '/?action=search&q=' + encodeURIComponent(q[i]), function (d) {
+                smartJsonRequest(net, WORKER_URL + '/?action=search&q=' + encodeURIComponent(q[i]), function (d) {
                     if (d && d.results && d.results.length) _this.showResults(d.results);
                     else next(i + 1);
                 }, function () { next(i + 1); });
@@ -257,7 +285,7 @@
             var _this = this;
             this.activity.loader(true);
             scroll.clear();
-            net.silent(WORKER_URL + '/?action=episodes&url=' + encodeURIComponent(url), function (d) {
+            smartJsonRequest(net, WORKER_URL + '/?action=episodes&url=' + encodeURIComponent(url), function (d) {
                 _this.activity.loader(false);
                 episodes = d && d.episodes ? d.episodes : [];
                 if (!episodes.length) return _this.empty('Плеєр не знайдено');
@@ -326,7 +354,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '4.3.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '4.4.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
