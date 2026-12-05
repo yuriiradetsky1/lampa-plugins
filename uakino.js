@@ -1,7 +1,6 @@
 (function () {
     'use strict';
 
-    // Очищаємо старий кеш у tvOS localStorage, щоб не вилітала помилка quota exceeded
     try {
         var toDel = [];
         for (var i = 0; i < localStorage.length; i++) {
@@ -14,6 +13,7 @@
     } catch (e) {}
 
     var WORKER_URL = 'https://winter-breeze-5fcb.yuriiradetskyi.workers.dev';
+    var CARDS_STORE = {};
 
     function extractM3u8(html) {
         if (!html) return '';
@@ -38,33 +38,42 @@
         }, fail, false, { dataType: 'text' });
     }
 
-    function mapCard(item, idx) {
+    function mapCard(item, idx, catPrefix) {
         var isTv = item.url && (item.url.indexOf('/seriesss/') !== -1 || item.url.indexOf('/animeukr/') !== -1);
-        return {
-            id: 9000000 + idx,
+        var urlIdMatch = item.url && item.url.match(/\/(\d+)-/);
+        var numericId = urlIdMatch ? parseInt(urlIdMatch[1], 10) : (9000000 + (catPrefix || 0) * 100 + idx);
+
+        var card = {
+            id: numericId,
             source: 'uakino',
             title: item.title,
             name: item.title,
             original_title: item.title,
             original_name: item.title,
+            overview: item.overview || 'Доступно для перегляду українською на UAKino',
             poster: item.poster,
             img: item.poster,
             background_image: item.poster,
             release_date: item.year ? item.year + '-01-01' : '2025-01-01',
             first_air_date: isTv ? (item.year ? item.year + '-01-01' : '2025-01-01') : '',
             vote_average: 0,
+            countries: [],
+            production_countries: [],
+            genres: [],
             uakino_url: item.url,
             media_type: isTv ? 'tv' : 'movie'
         };
+
+        CARDS_STORE[numericId] = card;
+        return card;
     }
 
-    function fetchCat(cat, page, net, cb) {
+    function fetchCat(cat, page, net, cb, catPrefix) {
         net.silent(WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page, function (d) {
-            cb(d && d.results ? d.results.slice(0, 16).map(mapCard) : []);
+            cb(d && d.results ? d.results.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }) : []);
         }, function () { cb([]); });
     }
 
-    // Рідний головний екран Lampa (InteractionMain) з даними UAKino
     function UAKinoMainComponent(object) {
         var comp = new Lampa.InteractionMain(object);
         var net = new Lampa.Reguest();
@@ -98,13 +107,10 @@
                     done++;
                     if (done === cats.length) {
                         var ready = lines.filter(Boolean);
-                        if (ready.length) {
-                            _this.build(ready);
-                        } else {
-                            _this.empty();
-                        }
+                        if (ready.length) _this.build(ready);
+                        else _this.empty();
                     }
-                });
+                }, i + 1);
             });
 
             return this.render();
@@ -126,18 +132,41 @@
                 fetchCat('main', 1, net, function (cards) {
                     if (cards.length) done([{ title: 'Останні оновлення UAKino', results: cards, url: 'main', source: 'uakino' }]);
                     else err();
-                });
+                }, 1);
             },
             category: function (params, done) {
                 var p = params.page || 1;
                 fetchCat(params.url || 'main', p, net, function (cards) {
                     done({ results: cards, page: p, total_pages: cards.length ? p + 1 : p });
-                });
+                }, p);
             },
             full: function (params, done) {
-                var card = params.card || {};
+                var baseCard = params.card || {};
+                var stored = CARDS_STORE[params.id] || CARDS_STORE[baseCard.id] || {};
+                var movie = Object.assign({
+                    id: params.id || baseCard.id || 9000001,
+                    source: 'uakino',
+                    title: 'UAKino',
+                    name: 'UAKino',
+                    original_title: '',
+                    original_name: '',
+                    overview: '',
+                    poster: '',
+                    img: '',
+                    release_date: '2025-01-01',
+                    first_air_date: '2025-01-01',
+                    vote_average: 0,
+                    countries: [],
+                    production_countries: [],
+                    genres: []
+                }, stored, baseCard);
+
+                movie.countries = Array.isArray(movie.countries) ? movie.countries : [];
+                movie.production_countries = Array.isArray(movie.production_countries) ? movie.production_countries : [];
+                movie.genres = Array.isArray(movie.genres) ? movie.genres : [];
+
                 done({
-                    movie: card,
+                    movie: movie,
                     persons: [],
                     simular: { results: [] },
                     recomend: { results: [] },
@@ -158,7 +187,10 @@
             var _this = this;
             this.activity.loader(true);
             var m = object.movie || {};
-            if (m.uakino_url) { this.loadEp(m.uakino_url); return this.render(); }
+            var stored = CARDS_STORE[m.id] || {};
+            var directUrl = m.uakino_url || stored.uakino_url;
+
+            if (directUrl) { this.loadEp(directUrl); return this.render(); }
 
             var q = [m.title, m.name, m.original_title, m.original_name].filter(Boolean);
             (function next(i) {
@@ -257,7 +289,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '4.0.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '4.1.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
