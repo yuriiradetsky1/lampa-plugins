@@ -14,38 +14,69 @@
 
     var WORKER_URL = 'https://winter-breeze-5fcb.yuriiradetskyi.workers.dev';
     var CARDS_STORE = {};
+    var LAST_NET_ERROR = '';
 
-    // Нативний запит для Apple TV (обходить блокування Protocol - file: у tvOS WebView)
     function smartJsonRequest(net, url, onOk, onErr) {
-        var isNativeEnv = (window.location && window.location.protocol === 'file:') || (window.Lampa && Lampa.Platform && Lampa.Platform.is && Lampa.Platform.is('apple_tv'));
-
         function parseSafe(resp) {
             if (!resp) return null;
             if (typeof resp === 'object') return resp;
             try { return JSON.parse(resp); } catch (e) { return null; }
         }
 
-        if (isNativeEnv && net.native) {
-            net.native(url, function (raw) {
-                var parsed = parseSafe(raw);
-                if (parsed) onOk(parsed);
-                else {
-                    net.silent(url, function (d) {
-                        var p2 = parseSafe(d);
-                        p2 ? onOk(p2) : onErr();
-                    }, onErr);
-                }
-            }, function () {
-                net.silent(url, function (d) {
-                    var p2 = parseSafe(d);
-                    p2 ? onOk(p2) : onErr();
-                }, onErr);
-            }, false, { dataType: 'text' });
-        } else {
+        function tryFetch() {
+            if (typeof fetch !== 'function') return trySilent();
+            fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit' })
+                .then(function (r) {
+                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    return r.text();
+                })
+                .then(function (txt) {
+                    var parsed = parseSafe(txt);
+                    if (parsed) onOk(parsed);
+                    else {
+                        LAST_NET_ERROR = 'JSON parse error (fetch): ' + String(txt).slice(0, 60);
+                        trySilent();
+                    }
+                })
+                .catch(function (err) {
+                    LAST_NET_ERROR = 'Fetch error: ' + (err && err.message ? err.message : String(err));
+                    trySilent();
+                });
+        }
+
+        function trySilent() {
             net.silent(url, function (d) {
                 var parsed = parseSafe(d);
-                parsed ? onOk(parsed) : onErr();
-            }, onErr);
+                if (parsed) onOk(parsed);
+                else {
+                    LAST_NET_ERROR = 'Silent empty/invalid JSON';
+                    onErr();
+                }
+            }, function (a, b) {
+                LAST_NET_ERROR = 'Silent fail: ' + (b || a || 'network/CORS');
+                onErr();
+            });
+        }
+
+        if (net.native) {
+            try {
+                net.native(url, function (raw) {
+                    var parsed = parseSafe(raw);
+                    if (parsed) onOk(parsed);
+                    else {
+                        LAST_NET_ERROR = 'Native invalid JSON';
+                        tryFetch();
+                    }
+                }, function (err) {
+                    LAST_NET_ERROR = 'Native fail: ' + (err || 'blocked');
+                    tryFetch();
+                }, false, { dataType: 'text' });
+            } catch (e) {
+                LAST_NET_ERROR = 'Native exception: ' + e.message;
+                tryFetch();
+            }
+        } else {
+            tryFetch();
         }
     }
 
@@ -73,6 +104,7 @@
     function getStream(iframe, net, ok, fail) {
         var attempts = [
             function (next) {
+                if (!net.native) return next();
                 net.native(iframe, function (html) {
                     var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
                     s ? ok(s) : next();
@@ -168,8 +200,14 @@
                     done++;
                     if (done === cats.length) {
                         var ready = lines.filter(Boolean);
-                        if (ready.length) _this.build(ready);
-                        else _this.empty();
+                        if (ready.length) {
+                            _this.build(ready);
+                        } else {
+                            _this.empty();
+                            if (LAST_NET_ERROR && window.Lampa && Lampa.Noty) {
+                                Lampa.Noty.show('UAKino: ' + LAST_NET_ERROR);
+                            }
+                        }
                     }
                 }, i + 1);
             });
@@ -354,7 +392,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '4.4.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '4.5.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
