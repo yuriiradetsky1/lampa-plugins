@@ -413,7 +413,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '5.1.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '5.2.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
@@ -450,28 +450,27 @@
         };
         addMenu(); setTimeout(addMenu, 1500);
 
-        // Тестові кнопки від Клод для Apple TV
         var addTests = function () {
             var list = $('.menu .menu__list').eq(0);
             if (!list.length || list.find('[data-action="ashdi_test"]').length) return;
 
-            var t1 = $('<li class="menu__item selector" data-action="ashdi_test"><div class="menu__ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div><div class="menu__text">Тест Ashdi потік</div></li>');
+            var t1 = $('<li class="menu__item selector" data-action="ashdi_test"><div class="menu__ico"></div><div class="menu__text">Тест Ashdi потік</div></li>');
             t1.on('hover:enter', function () {
                 Lampa.Player.play({
-                    url: 'https://ashdi.vip/video06/3/films/the.social.reckoning.2026_151499/hls/index.m3u8',
+                    url: 'https://ashdi.vip/video06/3/films/the.social.reckoning.2026_308233/hls/AamXjHSRkedahA39AQ==/index.m3u8',
                     title: 'Тест Ashdi'
                 });
             });
 
-            var t2 = $('<li class="menu__item selector" data-action="ashdi_page"><div class="menu__ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div><div class="menu__text">Тест Ashdi сторінка</div></li>');
+            var t2 = $('<li class="menu__item selector" data-action="ashdi_page"><div class="menu__ico"></div><div class="menu__text">Тест Ashdi сторінка</div></li>');
             t2.on('hover:enter', function () {
                 var net = new Lampa.Reguest();
-                if (!net.native) return Lampa.Noty.show('net.native відсутній');
+                if (!net.native) return Lampa.Noty.show('net.native відсутній у цій збірці');
                 net.native('https://ashdi.vip/vod/308233?', function (h) {
-                    var m = typeof h === 'string' && h.match(/https?:\/\/[^\s"'<>]+\.m3u8[^\s"'<>]*/i);
-                    Lampa.Noty.show('native+Referer: ' + (m ? 'ЗНАЙДЕНО m3u8' : 'без m3u8 (' + String(h).length + ' байт)'));
+                    var m = typeof h === 'string' && h.match(/https?:\/\/[^\s"'<>\\]+\.m3u8/i);
+                    Lampa.Noty.show('native+Referer: ' + (m ? 'ЗНАЙДЕНО m3u8' : 'без m3u8') + ' (' + String(h || '').length + ' симв.)');
                 }, function (e) {
-                    Lampa.Noty.show('native помилка: ' + (typeof e === 'string' ? e : 'fail'));
+                    Lampa.Noty.show('native помилка: ' + (typeof e === 'string' ? e : JSON.stringify(e)).slice(0, 80));
                 }, false, { dataType: 'text', headers: { 'Referer': 'https://uakino.best/' } });
             });
 
