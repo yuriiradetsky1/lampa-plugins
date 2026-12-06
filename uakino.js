@@ -34,12 +34,12 @@
                     var parsed = parseSafe(txt);
                     if (parsed) onOk(parsed);
                     else {
-                        LAST_NET_ERROR = 'JSON parse error (fetch): ' + String(txt).slice(0, 60);
+                        LAST_NET_ERROR = 'JSON error: ' + String(txt).slice(0, 60);
                         trySilent();
                     }
                 })
                 .catch(function (err) {
-                    LAST_NET_ERROR = 'Fetch error: ' + (err && err.message ? err.message : String(err));
+                    LAST_NET_ERROR = 'Fetch: ' + (err && err.message ? err.message : String(err));
                     trySilent();
                 });
         }
@@ -48,12 +48,9 @@
             net.silent(url, function (d) {
                 var parsed = parseSafe(d);
                 if (parsed) onOk(parsed);
-                else {
-                    LAST_NET_ERROR = 'Silent empty/invalid JSON';
-                    onErr();
-                }
+                else onErr();
             }, function (a, b) {
-                LAST_NET_ERROR = 'Silent fail: ' + (b || a || 'network/CORS');
+                LAST_NET_ERROR = 'XHR: ' + (b || a || 'blocked');
                 onErr();
             });
         }
@@ -63,16 +60,11 @@
                 net.native(url, function (raw) {
                     var parsed = parseSafe(raw);
                     if (parsed) onOk(parsed);
-                    else {
-                        LAST_NET_ERROR = 'Native invalid JSON';
-                        tryFetch();
-                    }
-                }, function (err) {
-                    LAST_NET_ERROR = 'Native fail: ' + (err || 'blocked');
+                    else tryFetch();
+                }, function () {
                     tryFetch();
                 }, false, { dataType: 'text' });
             } catch (e) {
-                LAST_NET_ERROR = 'Native exception: ' + e.message;
                 tryFetch();
             }
         } else {
@@ -80,13 +72,38 @@
         }
     }
 
+    function decodePlayerJsString(rawStr) {
+        if (!rawStr) return '';
+        var str = rawStr.replace(/\\\//g, '/').trim();
+        if (str.indexOf('#2') === 0) {
+            try {
+                var b64 = str.slice(2).replace(/\/\/[A-Za-z0-9+/=]+/g, '');
+                str = atob(b64);
+            } catch (e) {}
+        }
+        var regex = /(?:\[(\d+p)\])?(https?:\/\/[^\s,"'<>]+\.m3u8[^\s,"'<>]*)/gi;
+        var m, bestUrl = '', bestQ = -1;
+        while ((m = regex.exec(str)) !== null) {
+            var q = parseInt(m[1] || '0', 10);
+            if (q >= bestQ) {
+                bestQ = q;
+                bestUrl = m[2];
+            }
+        }
+        if (bestUrl) return bestUrl;
+        var single = str.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
+        return single ? single[0] : '';
+    }
+
     function extractM3u8(html) {
         if (!html) return '';
-        var m = html.match(/file\s*:\s*["']([^"']+\.m3u8[^"']*)["']/i);
+        if (html.indexOf('.m3u8') !== -1 && html.indexOf('<') === -1) {
+            return decodePlayerJsString(html);
+        }
+        var m = html.match(/file\s*:\s*["']([^"']+)["']/i);
         if (m) {
-            var clean = m[1].replace(/\\\//g, '/');
-            var q = clean.match(/https?:\/\/[^\s,"'<>]+\.m3u8[^\s,"'<>]*/i);
-            return q ? q[0] : clean;
+            var decoded = decodePlayerJsString(m[1]);
+            if (decoded) return decoded;
         }
         var jsonMatch = html.match(/file\s*:\s*'(\[\{[\s\S]*?\}\])'/i)
                      || html.match(/file\s*:\s*"(\[\{[\s\S]*?\}\])"/i);
@@ -94,21 +111,25 @@
             try {
                 var parsed = JSON.parse(jsonMatch[1]);
                 var first = parsed[0] && (parsed[0].file || (parsed[0].folder && parsed[0].folder[0] && parsed[0].folder[0].file));
-                if (first) return first.replace(/\\\//g, '/');
+                if (first) return decodePlayerJsString(first);
             } catch (e) {}
         }
-        var raw = html.match(/https?:\/\/[^\s"'<>\\]+\.m3u8[^\s"'<>\\]*/i);
-        return raw ? raw[0].replace(/\\\//g, '/') : '';
+        return decodePlayerJsString(html);
     }
 
     function getStream(iframe, net, ok, fail) {
+        if (iframe && iframe.indexOf('.m3u8') !== -1) {
+            var direct = decodePlayerJsString(iframe);
+            if (direct) return ok(direct);
+        }
+
         var attempts = [
             function (next) {
                 if (!net.native) return next();
                 net.native(iframe, function (html) {
                     var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
                     s ? ok(s) : next();
-                }, next, false, { dataType: 'text' });
+                }, next, false, { dataType: 'text', headers: { 'Referer': 'https://uakino.best/' } });
             },
             function (next) {
                 smartJsonRequest(net, WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
@@ -392,7 +413,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '4.5.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '4.8.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
@@ -428,6 +449,35 @@
             list.prepend(item);
         };
         addMenu(); setTimeout(addMenu, 1500);
+
+        // Два діагностичні тести для Apple TV
+        var addTests = function () {
+            var list = $('.menu .menu__list').eq(0);
+            if (!list.length || list.find('[data-action="ashdi_test"]').length) return;
+
+            var t1 = $('<li class="menu__item selector" data-action="ashdi_test"><div class="menu__ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div><div class="menu__text">Тест Ashdi потік</div></li>');
+            t1.on('hover:enter', function () {
+                Lampa.Player.play({
+                    url: 'ВСТАВ_СЮДИ_СВІЖЕ_ПОСИЛАННЯ_M3U8',
+                    title: 'Тест Ashdi'
+                });
+            });
+
+            var t2 = $('<li class="menu__item selector" data-action="ashdi_page"><div class="menu__ico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div><div class="menu__text">Тест Ashdi сторінка</div></li>');
+            t2.on('hover:enter', function () {
+                var net = new Lampa.Reguest();
+                if (!net.native) return Lampa.Noty.show('net.native відсутній');
+                net.native('https://ashdi.vip/vod/308233?', function (h) {
+                    var m = typeof h === 'string' && h.match(/https?:\/\/[^\s"'<>]+\.m3u8[^\s"'<>]*/i);
+                    Lampa.Noty.show('native+Referer: ' + (m ? 'ЗНАЙДЕНО m3u8' : 'без m3u8 (' + String(h).length + ' байт)'));
+                }, function (e) {
+                    Lampa.Noty.show('native помилка: ' + (typeof e === 'string' ? e : 'fail'));
+                }, false, { dataType: 'text', headers: { 'Referer': 'https://uakino.best/' } });
+            });
+
+            list.append(t1).append(t2);
+        };
+        addTests(); setTimeout(addTests, 1500);
 
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
