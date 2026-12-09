@@ -5,6 +5,97 @@
     var CARDS_STORE = {};
     var LAST_NET_ERROR = '';
 
+    function normalizeUrl(href) {
+        if (!href) return '';
+        if (href.indexOf('//') === 0) return 'https:' + href;
+        if (href.indexOf('/') === 0) return 'https://uakino.best' + href;
+        return href;
+    }
+
+    function parseCardsFromHtml(html) {
+        var results = [];
+        if (!html || typeof html !== 'string') return results;
+
+        var blocks = html.split(/<div[^>]+class="[^"]*(?:movie-item|shortstory)[^"]*"[^>]*>/i).slice(1);
+        for (var i = 0; i < blocks.length; i++) {
+            var block = blocks[i];
+            var linkMatch = block.match(/<a[^>]+href="((?:https?:\/\/uakino\.best)?\/[^"]+\/\d+-[^"]+\.html)"[^>]*>/i)
+                         || block.match(/<a[^>]+class="[^"]*movie-title[^"]*"[^>]+href="([^"]+)"[^>]*>/i);
+            if (!linkMatch) continue;
+
+            var pageUrl = normalizeUrl(linkMatch[1]);
+            var titleMatch = block.match(/<a[^>]+class="[^"]*movie-title[^"]*"[^>]*>([\s\S]*?)<\/a>/i)
+                          || block.match(/alt="([^"]+)"/i)
+                          || block.match(/title="([^"]+)"/i);
+            var title = titleMatch ? titleMatch[1].replace(/<[^>]+>/g, '').replace(/^Дивитись онлайн\s*/i, '').trim() : '';
+
+            var imgMatch = block.match(/<img[^>]+(?:data-src|src)="([^"]+)"/i);
+            var poster = imgMatch ? normalizeUrl(imgMatch[1]) : '';
+
+            var yearMatch = block.match(/(?:Рік виходу|Рік)[\s\S]{0,80}?(\d{4})/i) || pageUrl.match(/\/(\d+)-/);
+            var year = yearMatch && yearMatch[1].length === 4 ? yearMatch[1] : '';
+
+            if (title && pageUrl && !results.some(function (r) { return r.url === pageUrl; })) {
+                results.push({ title: title, url: pageUrl, poster: poster, year: year, overview: '' });
+            }
+        }
+        return results;
+    }
+
+    function parseEpisodesFromHtml(html, pageUrl) {
+        var episodes = [];
+        if (!html || typeof html !== 'string') return episodes;
+
+        var liRegex = /<li[^>]*data-file="([^"]+)"[^>]*>([\s\S]*?)<\/li>/gi;
+        var match;
+        while ((match = liRegex.exec(html)) !== null) {
+            var fullTag = match[0];
+            var fileUrl = match[1].trim();
+            var epTitle = match[2].replace(/<[^>]+>/g, '').trim();
+            var voiceMatch = fullTag.match(/data-voice="([^"]+)"/i);
+            var voice = voiceMatch ? voiceMatch[1].trim() : 'Українська';
+
+            if (fileUrl) {
+                episodes.push({
+                    voice: voice,
+                    title: epTitle || 'Дивитись',
+                    iframe: fileUrl.indexOf('//') === 0 ? 'https:' + fileUrl : fileUrl
+                });
+            }
+        }
+
+        if (episodes.length === 0) {
+            var iframeRegex = /<iframe[^>]+(?:data-src|src)="([^"]*(?:ashdi\.vip|tortuga|hdvb|player|voidboost)[^"]*)"/gi;
+            var m, idx = 1;
+            while ((m = iframeRegex.exec(html)) !== null) {
+                var src = m[1].trim();
+                if (src.indexOf('//') === 0) src = 'https:' + src;
+                episodes.push({ voice: 'Плеєр #' + (idx++), title: 'Повний фільм', iframe: src });
+            }
+        }
+        return episodes;
+    }
+
+    function nativeHtmlRequest(net, url, options, onOk, onErr) {
+        if (!net.native) return onErr('no native');
+        var opts = Object.assign({
+            dataType: 'text',
+            headers: { 'Referer': 'https://uakino.best/' }
+        }, options || {});
+
+        try {
+            net.native(url, function (raw) {
+                var html = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
+                if (html && html.length > 200) onOk(html);
+                else onErr('empty html');
+            }, function (err) {
+                onErr(err);
+            }, false, opts);
+        } catch (e) {
+            onErr(e);
+        }
+    }
+
     function smartJsonRequest(net, url, onOk, onErr) {
         function parseSafe(resp) {
             if (!resp) return null;
@@ -12,59 +103,20 @@
             try { return JSON.parse(resp); } catch (e) { return null; }
         }
 
-        // Відповідь схожа на відповідь нашого Worker?
-        function looksValid(p) {
-            return !!(p && typeof p === 'object' &&
-                (p.results || p.episodes || p.stream || p.status !== undefined || p.error));
-        }
-
-        function tryFetch() {
-            if (typeof fetch !== 'function') return trySilent();
-            fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit' })
-                .then(function (r) {
-                    if (!r.ok) throw new Error('HTTP ' + r.status);
-                    return r.text();
-                })
-                .then(function (txt) {
-                    var parsed = parseSafe(txt);
-                    if (parsed) onOk(parsed);
-                    else {
-                        LAST_NET_ERROR = 'JSON error: ' + String(txt).slice(0, 60);
-                        trySilent();
-                    }
-                })
-                .catch(function (err) {
-                    LAST_NET_ERROR = 'Fetch: ' + (err && err.message ? err.message : String(err));
-                    trySilent();
-                });
-        }
-
-        function trySilent() {
-            net.silent(url, function (d) {
-                var parsed = parseSafe(d);
+        fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit' })
+            .then(function (r) { return r.text(); })
+            .then(function (txt) {
+                var parsed = parseSafe(txt);
                 if (parsed) onOk(parsed);
                 else onErr();
-            }, function (a, b) {
-                LAST_NET_ERROR = 'XHR: ' + (b || a || 'blocked');
-                onErr();
+            })
+            .catch(function () {
+                net.silent(url, function (d) {
+                    var parsed = parseSafe(d);
+                    if (parsed) onOk(parsed);
+                    else onErr();
+                }, onErr);
             });
-        }
-
-        if (net.native) {
-            try {
-                net.native(url, function (raw) {
-                    var parsed = parseSafe(raw);
-                    if (looksValid(parsed)) onOk(parsed);
-                    else tryFetch();
-                }, function () {
-                    tryFetch();
-                }, false, { dataType: 'text' });
-            } catch (e) {
-                tryFetch();
-            }
-        } else {
-            tryFetch();
-        }
     }
 
     function decodePlayerJsString(rawStr) {
@@ -118,28 +170,15 @@
             if (direct) return ok(direct);
         }
 
-        // Як в iframe на сайті: адреса плеєра з "?" в кінці (так спрацював тест на Apple TV)
-        var pageUrl = iframe.indexOf('?') === -1 ? iframe + '?' : iframe;
-
-        var attempts = [
-            function (next) {
-                if (!net.native) return next();
-                net.native(pageUrl, function (html) {
-                    var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
-                    s ? ok(s) : next();
-                }, next, false, { dataType: 'text', headers: { 'Referer': 'https://uakino.best/' } });
-            },
-            function (next) {
-                smartJsonRequest(net, WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
-                    d && d.stream ? ok(d.stream) : next();
-                }, next);
-            }
-        ];
-
-        (function run(idx) {
-            if (idx >= attempts.length) return fail();
-            attempts[idx](function () { run(idx + 1); });
-        })(0);
+        nativeHtmlRequest(net, iframe, { headers: { 'Referer': 'https://uakino.best/' } }, function (html) {
+            var s = extractM3u8(html);
+            if (s) ok(s);
+            else fail();
+        }, function () {
+            smartJsonRequest(net, WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
+                d && d.stream ? ok(d.stream) : fail();
+            }, fail);
+        });
     }
 
     function mapCard(item, idx, catPrefix) {
@@ -175,9 +214,71 @@
     }
 
     function fetchCat(cat, page, net, cb, catPrefix) {
-        smartJsonRequest(net, WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page, function (d) {
-            cb(d && d.results ? d.results.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }) : []);
-        }, function () { cb([]); });
+        var catPaths = { main: '/', films: '/filmy/', series: '/seriesss/', cartoons: '/cartoon/', anime: '/animeukr/' };
+        var targetPath = catPaths[cat] || '/';
+        if (page > 1) targetPath = targetPath === '/' ? '/page/' + page + '/' : targetPath + 'page/' + page + '/';
+        var directUrl = 'https://uakino.best' + targetPath;
+
+        nativeHtmlRequest(net, directUrl, {}, function (html) {
+            var items = parseCardsFromHtml(html);
+            if (items.length) {
+                cb(items.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }));
+            } else {
+                LAST_NET_ERROR = 'HTML без карток (' + html.length + ' симв.)';
+                cb([]);
+            }
+        }, function () {
+            smartJsonRequest(net, WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page, function (d) {
+                cb(d && d.results ? d.results.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }) : []);
+            }, function () { cb([]); });
+        });
+    }
+
+    function searchUakino(query, net, cb) {
+        var searchUrl = 'https://uakino.best/index.php?do=search&subaction=search&story=' + encodeURIComponent(query);
+        nativeHtmlRequest(net, searchUrl, {}, function (html) {
+            var items = parseCardsFromHtml(html);
+            if (items.length) return cb(items);
+            smartJsonRequest(net, WORKER_URL + '/?action=search&q=' + encodeURIComponent(query), function (d) {
+                cb(d && d.results ? d.results : []);
+            }, function () { cb([]); });
+        }, function () {
+            smartJsonRequest(net, WORKER_URL + '/?action=search&q=' + encodeURIComponent(query), function (d) {
+                cb(d && d.results ? d.results : []);
+            }, function () { cb([]); });
+        });
+    }
+
+    function fetchEpisodes(pageUrl, net, cb) {
+        nativeHtmlRequest(net, pageUrl, {}, function (html) {
+            var idFromAttr = html.match(/data-news_id="(\d+)"/i) || html.match(/id="dle-vote-(\d+)"/i);
+            var idFromUrl = pageUrl.match(/\/(\d+)-[^/]+\.html/);
+            var newsId = idFromAttr ? idFromAttr[1] : (idFromUrl ? idFromUrl[1] : '');
+
+            if (newsId) {
+                var ajaxUrl = 'https://uakino.best/engine/ajax/playlists.php?news_id=' + newsId + '&xfield=playlist';
+                nativeHtmlRequest(net, ajaxUrl, {
+                    headers: { 'Referer': pageUrl, 'X-Requested-With': 'XMLHttpRequest' }
+                }, function (ajaxRaw) {
+                    var playlistHtml = ajaxRaw;
+                    try {
+                        var json = JSON.parse(ajaxRaw);
+                        if (json && json.response) playlistHtml = json.response;
+                    } catch (e) {}
+                    var eps = parseEpisodesFromHtml(playlistHtml, pageUrl);
+                    if (eps.length) return cb(eps);
+                    cb(parseEpisodesFromHtml(html, pageUrl));
+                }, function () {
+                    cb(parseEpisodesFromHtml(html, pageUrl));
+                });
+            } else {
+                cb(parseEpisodesFromHtml(html, pageUrl));
+            }
+        }, function () {
+            smartJsonRequest(net, WORKER_URL + '/?action=episodes&url=' + encodeURIComponent(pageUrl), function (d) {
+                cb(d && d.episodes ? d.episodes : []);
+            }, function () { cb([]); });
+        });
     }
 
     function UAKinoMainComponent(object) {
@@ -311,10 +412,10 @@
             var q = [m.title, m.name, m.original_title, m.original_name].filter(Boolean);
             (function next(i) {
                 if (i >= q.length) return _this.empty('На UAKino не знайдено');
-                smartJsonRequest(net, WORKER_URL + '/?action=search&q=' + encodeURIComponent(q[i]), function (d) {
-                    if (d && d.results && d.results.length) _this.showResults(d.results);
+                searchUakino(q[i], net, function (results) {
+                    if (results && results.length) _this.showResults(results);
                     else next(i + 1);
-                }, function () { next(i + 1); });
+                });
             })(0);
             return this.render();
         };
@@ -336,15 +437,15 @@
             var _this = this;
             this.activity.loader(true);
             scroll.clear();
-            smartJsonRequest(net, WORKER_URL + '/?action=episodes&url=' + encodeURIComponent(url), function (d) {
+            fetchEpisodes(url, net, function (eps) {
                 _this.activity.loader(false);
-                episodes = d && d.episodes ? d.episodes : [];
+                episodes = eps || [];
                 if (!episodes.length) return _this.empty('Плеєр не знайдено');
                 voices = [];
                 episodes.forEach(function (e) { if (voices.indexOf(e.voice) === -1) voices.push(e.voice); });
                 curVoice = voices[0];
                 _this.renderEp();
-            }, function () { _this.activity.loader(false); _this.empty('Помилка завантаження'); });
+            });
         };
 
         this.renderEp = function () {
@@ -441,32 +542,6 @@
             list.prepend(item);
         };
         addMenu(); setTimeout(addMenu, 1500);
-
-        var addDiag = function () {
-            var list = $('.menu .menu__list').eq(0);
-            if (!list.length || list.find('[data-action="uakino_diag"]').length) return;
-            var d = $('<li class="menu__item selector" data-action="uakino_diag"><div class="menu__ico"></div><div class="menu__text">Діагностика каталогу</div></li>');
-            d.on('hover:enter', function () {
-                var url = WORKER_URL + '/?action=catalog&cat=main&page=1';
-                var net = new Lampa.Reguest();
-                if (!net.native) {
-                    Lampa.Noty.show('native: немає');
-                } else {
-                    net.native(url, function (r) {
-                        Lampa.Noty.show('native: ' + typeof r + ' ' + (typeof r === 'string' ? r.length + ' симв.' : Object.keys(r || {}).join(',')));
-                    }, function (e) {
-                        Lampa.Noty.show('native помилка: ' + String(e).slice(0, 50));
-                    }, false, { dataType: 'text' });
-                }
-                fetch(url).then(function (r) { return r.text(); }).then(function (t) {
-                    Lampa.Noty.show('fetch: ' + t.length + ' симв.');
-                }).catch(function (e) {
-                    Lampa.Noty.show('fetch помилка: ' + e.message);
-                });
-            });
-            list.append(d);
-        };
-        addDiag(); setTimeout(addDiag, 1500);
 
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
