@@ -1,17 +1,6 @@
 (function () {
     'use strict';
 
-    try {
-        var toDel = [];
-        for (var i = 0; i < localStorage.length; i++) {
-            var k = localStorage.key(i);
-            if (k && (k.indexOf('cache_') === 0 || k.indexOf('plugin_cache') === 0 || k.indexOf('online_') === 0 || k.indexOf('view_') === 0)) {
-                toDel.push(k);
-            }
-        }
-        toDel.forEach(function (k) { localStorage.removeItem(k); });
-    } catch (e) {}
-
     var WORKER_URL = 'https://winter-breeze-5fcb.yuriiradetskyi.workers.dev';
     var CARDS_STORE = {};
     var LAST_NET_ERROR = '';
@@ -135,12 +124,6 @@
                 smartJsonRequest(net, WORKER_URL + '/?action=stream&iframe=' + encodeURIComponent(iframe), function (d) {
                     d && d.stream ? ok(d.stream) : next();
                 }, next);
-            },
-            function (next) {
-                net.silent('https://corsproxy.io/?' + encodeURIComponent(iframe), function (html) {
-                    var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
-                    s ? ok(s) : next();
-                }, next, false, { dataType: 'text' });
             }
         ];
 
@@ -413,7 +396,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '5.2.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '5.4.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
@@ -450,33 +433,31 @@
         };
         addMenu(); setTimeout(addMenu, 1500);
 
-        var addTests = function () {
+        var addDiag = function () {
             var list = $('.menu .menu__list').eq(0);
-            if (!list.length || list.find('[data-action="ashdi_test"]').length) return;
-
-            var t1 = $('<li class="menu__item selector" data-action="ashdi_test"><div class="menu__ico"></div><div class="menu__text">Тест Ashdi потік</div></li>');
-            t1.on('hover:enter', function () {
-                Lampa.Player.play({
-                    url: 'https://ashdi.vip/video06/3/films/the.social.reckoning.2026_308233/hls/AamXjHSRkedahA39AQ==/index.m3u8',
-                    title: 'Тест Ashdi'
+            if (!list.length || list.find('[data-action="uakino_diag"]').length) return;
+            var d = $('<li class="menu__item selector" data-action="uakino_diag"><div class="menu__ico"></div><div class="menu__text">Діагностика каталогу</div></li>');
+            d.on('hover:enter', function () {
+                var url = WORKER_URL + '/?action=catalog&cat=main&page=1';
+                var net = new Lampa.Reguest();
+                if (!net.native) {
+                    Lampa.Noty.show('native: немає');
+                } else {
+                    net.native(url, function (r) {
+                        Lampa.Noty.show('native: ' + typeof r + ' ' + (typeof r === 'string' ? r.length + ' симв.' : Object.keys(r || {}).join(',')));
+                    }, function (e) {
+                        Lampa.Noty.show('native помилка: ' + String(e).slice(0, 50));
+                    }, false, { dataType: 'text' });
+                }
+                fetch(url).then(function (r) { return r.text(); }).then(function (t) {
+                    Lampa.Noty.show('fetch: ' + t.length + ' симв.');
+                }).catch(function (e) {
+                    Lampa.Noty.show('fetch помилка: ' + e.message);
                 });
             });
-
-            var t2 = $('<li class="menu__item selector" data-action="ashdi_page"><div class="menu__ico"></div><div class="menu__text">Тест Ashdi сторінка</div></li>');
-            t2.on('hover:enter', function () {
-                var net = new Lampa.Reguest();
-                if (!net.native) return Lampa.Noty.show('net.native відсутній у цій збірці');
-                net.native('https://ashdi.vip/vod/308233?', function (h) {
-                    var m = typeof h === 'string' && h.match(/https?:\/\/[^\s"'<>\\]+\.m3u8/i);
-                    Lampa.Noty.show('native+Referer: ' + (m ? 'ЗНАЙДЕНО m3u8' : 'без m3u8') + ' (' + String(h || '').length + ' симв.)');
-                }, function (e) {
-                    Lampa.Noty.show('native помилка: ' + (typeof e === 'string' ? e : JSON.stringify(e)).slice(0, 80));
-                }, false, { dataType: 'text', headers: { 'Referer': 'https://uakino.best/' } });
-            });
-
-            list.append(t1).append(t2);
+            list.append(d);
         };
-        addTests(); setTimeout(addTests, 1500);
+        addDiag(); setTimeout(addDiag, 1500);
 
         Lampa.Listener.follow('full', function (e) {
             if (e.type === 'complite') {
