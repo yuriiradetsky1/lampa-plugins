@@ -16,43 +16,60 @@
         var results = [];
         if (!html || typeof html !== 'string') return results;
 
-        var blocks = html.split(/<div[^>]+class="[^"]*(?:movie-item|shortstory)[^"]*"[^>]*>/i).slice(1);
-        for (var i = 0; i < blocks.length; i++) {
-            var block = blocks[i];
-            var linkMatch = block.match(/<a[^>]+href="((?:https?:\/\/uakino\.best)?\/[^"]+\/\d+-[^"]+\.html)"[^>]*>/i)
-                         || block.match(/<a[^>]+class="[^"]*movie-title[^"]*"[^>]+href="([^"]+)"[^>]*>/i);
-            if (!linkMatch) continue;
+        var linkRegex = /<a[^>]+href=["']((?:https?:\/\/uakino\.best)?\/[^"'?#]+\/(\d+)-[^"'?#]+\.html)["'][^>]*>([\s\S]*?)<\/a>/gi;
+        var match;
+        while ((match = linkRegex.exec(html)) !== null) {
+            var pageUrl = normalizeUrl(match[1]);
+            if (results.some(function (r) { return r.url === pageUrl; })) continue;
 
-            var pageUrl = normalizeUrl(linkMatch[1]);
-            var titleMatch = block.match(/<a[^>]+class="[^"]*movie-title[^"]*"[^>]*>([\s\S]*?)<\/a>/i)
-                          || block.match(/alt="([^"]+)"/i)
-                          || block.match(/title="([^"]+)"/i);
-            var title = titleMatch ? titleMatch[1].replace(/<[^>]+>/g, '').replace(/^Дивитись онлайн\s*/i, '').trim() : '';
+            var innerHtml = match[3] || '';
+            var startPos = Math.max(0, match.index - 600);
+            var endPos = Math.min(html.length, match.index + match[0].length + 600);
+            var context = html.slice(startPos, endPos);
 
-            var imgMatch = block.match(/<img[^>]+(?:data-src|src)="([^"]+)"/i);
+            var titleMatch = innerHtml.match(/alt=["']([^"']+)["']/i)
+                          || match[0].match(/title=["']([^"']+)["']/i)
+                          || context.match(/class=["'][^"']*movie-title[^"']*["'][^>]*>([\s\S]*?)<\/a>/i)
+                          || context.match(/alt=["']([^"']+)["']/i);
+
+            var rawTitle = titleMatch ? titleMatch[1] : innerHtml;
+            var title = rawTitle.replace(/<[^>]+>/g, '')
+                                .replace(/&quot;/g, '"')
+                                .replace(/&#039;/g, "'")
+                                .replace(/&amp;/g, '&')
+                                .replace(/^Дивитись онлайн\s*/i, '')
+                                .trim();
+
+            if (!title || title.length < 2 || /^(детальніше|дивитись|трейлер)$/i.test(title)) continue;
+
+            var imgMatch = context.match(/<img[^>]+(?:data-src|src)=["']([^"']+\.(?:jpg|jpeg|png|webp)[^"']*)["']/i);
             var poster = imgMatch ? normalizeUrl(imgMatch[1]) : '';
 
-            var yearMatch = block.match(/(?:Рік виходу|Рік)[\s\S]{0,80}?(\d{4})/i) || pageUrl.match(/\/(\d+)-/);
-            var year = yearMatch && yearMatch[1].length === 4 ? yearMatch[1] : '';
+            var yearMatch = context.match(/(?:Рік виходу|Рік)[\s\S]{0,100}?(20\d{2}|19\d{2})/i);
+            var year = yearMatch ? yearMatch[1] : '';
 
-            if (title && pageUrl && !results.some(function (r) { return r.url === pageUrl; })) {
-                results.push({ title: title, url: pageUrl, poster: poster, year: year, overview: '' });
-            }
+            results.push({
+                title: title,
+                url: pageUrl,
+                poster: poster,
+                year: year,
+                overview: ''
+            });
         }
         return results;
     }
 
-    function parseEpisodesFromHtml(html, pageUrl) {
+    function parseEpisodesFromHtml(html) {
         var episodes = [];
         if (!html || typeof html !== 'string') return episodes;
 
-        var liRegex = /<li[^>]*data-file="([^"]+)"[^>]*>([\s\S]*?)<\/li>/gi;
+        var liRegex = /<li[^>]*data-file=["']([^"']+)["'][^>]*>([\s\S]*?)<\/li>/gi;
         var match;
         while ((match = liRegex.exec(html)) !== null) {
             var fullTag = match[0];
             var fileUrl = match[1].trim();
             var epTitle = match[2].replace(/<[^>]+>/g, '').trim();
-            var voiceMatch = fullTag.match(/data-voice="([^"]+)"/i);
+            var voiceMatch = fullTag.match(/data-voice=["']([^"']+)["']/i);
             var voice = voiceMatch ? voiceMatch[1].trim() : 'Українська';
 
             if (fileUrl) {
@@ -65,7 +82,7 @@
         }
 
         if (episodes.length === 0) {
-            var iframeRegex = /<iframe[^>]+(?:data-src|src)="([^"]*(?:ashdi\.vip|tortuga|hdvb|player|voidboost)[^"]*)"/gi;
+            var iframeRegex = /<iframe[^>]+(?:data-src|src)=["']([^"']*(?:ashdi\.vip|tortuga|hdvb|player|voidboost)[^"']*)["']/gi;
             var m, idx = 1;
             while ((m = iframeRegex.exec(html)) !== null) {
                 var src = m[1].trim();
@@ -77,21 +94,38 @@
     }
 
     function nativeHtmlRequest(net, url, options, onOk, onErr) {
-        if (!net.native) return onErr('no native');
+        if (!net.native) {
+            LAST_NET_ERROR = 'net.native відсутній';
+            return onErr('no native');
+        }
         var opts = Object.assign({
             dataType: 'text',
-            headers: { 'Referer': 'https://uakino.best/' }
+            headers: {
+                'Referer': 'https://uakino.best/',
+                'Accept-Language': 'uk-UA,uk;q=0.9,en;q=0.8',
+                'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15'
+            }
         }, options || {});
 
         try {
             net.native(url, function (raw) {
                 var html = typeof raw === 'string' ? raw : JSON.stringify(raw || '');
-                if (html && html.length > 200) onOk(html);
-                else onErr('empty html');
+                if (html && html.length > 200) {
+                    if (html.indexOf('Just a moment...') !== -1 || html.indexOf('cf-browser-verification') !== -1) {
+                        LAST_NET_ERROR = 'Cloudflare блокує uakino.best';
+                        return onErr('cf');
+                    }
+                    onOk(html);
+                } else {
+                    LAST_NET_ERROR = 'Порожня відповідь (' + (html ? html.length : 0) + ' симв.)';
+                    onErr('empty html');
+                }
             }, function (err) {
+                LAST_NET_ERROR = 'Native err: ' + (typeof err === 'string' ? err : 'fail').slice(0, 50);
                 onErr(err);
-            }, false, opts);
+            }, opts.post || false, opts);
         } catch (e) {
+            LAST_NET_ERROR = 'Exception: ' + e.message;
             onErr(e);
         }
     }
@@ -224,34 +258,39 @@
             if (items.length) {
                 cb(items.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }));
             } else {
-                LAST_NET_ERROR = 'HTML без карток (' + html.length + ' симв.)';
+                var titleTag = (html.match(/<title>([\s\S]*?)<\/title>/i) || ['', ''])[1].trim();
+                LAST_NET_ERROR = '0 карток (' + html.length + 'b): ' + titleTag.slice(0, 35);
                 cb([]);
             }
         }, function () {
-            smartJsonRequest(net, WORKER_URL + '/?action=catalog&cat=' + cat + '&page=' + page, function (d) {
-                cb(d && d.results ? d.results.slice(0, 16).map(function (it, idx) { return mapCard(it, idx, catPrefix); }) : []);
-            }, function () { cb([]); });
+            cb([]);
         });
     }
 
     function searchUakino(query, net, cb) {
-        var searchUrl = 'https://uakino.best/index.php?do=search&subaction=search&story=' + encodeURIComponent(query);
-        nativeHtmlRequest(net, searchUrl, {}, function (html) {
+        var postBody = 'do=search&subaction=search&search_start=0&full_search=0&result_from=1&story=' + encodeURIComponent(query);
+        nativeHtmlRequest(net, 'https://uakino.best/index.php?do=search', {
+            post: postBody,
+            headers: {
+                'Referer': 'https://uakino.best/',
+                'Content-Type': 'application/x-www-form-urlencoded'
+            }
+        }, function (html) {
             var items = parseCardsFromHtml(html);
             if (items.length) return cb(items);
-            smartJsonRequest(net, WORKER_URL + '/?action=search&q=' + encodeURIComponent(query), function (d) {
-                cb(d && d.results ? d.results : []);
+
+            var getUrl = 'https://uakino.best/index.php?do=search&subaction=search&story=' + encodeURIComponent(query);
+            nativeHtmlRequest(net, getUrl, {}, function (html2) {
+                cb(parseCardsFromHtml(html2));
             }, function () { cb([]); });
         }, function () {
-            smartJsonRequest(net, WORKER_URL + '/?action=search&q=' + encodeURIComponent(query), function (d) {
-                cb(d && d.results ? d.results : []);
-            }, function () { cb([]); });
+            cb([]);
         });
     }
 
     function fetchEpisodes(pageUrl, net, cb) {
         nativeHtmlRequest(net, pageUrl, {}, function (html) {
-            var idFromAttr = html.match(/data-news_id="(\d+)"/i) || html.match(/id="dle-vote-(\d+)"/i);
+            var idFromAttr = html.match(/data-news_id=["'](\d+)["']/i) || html.match(/id=["']dle-vote-(\d+)["']/i);
             var idFromUrl = pageUrl.match(/\/(\d+)-[^/]+\.html/);
             var newsId = idFromAttr ? idFromAttr[1] : (idFromUrl ? idFromUrl[1] : '');
 
@@ -265,19 +304,17 @@
                         var json = JSON.parse(ajaxRaw);
                         if (json && json.response) playlistHtml = json.response;
                     } catch (e) {}
-                    var eps = parseEpisodesFromHtml(playlistHtml, pageUrl);
+                    var eps = parseEpisodesFromHtml(playlistHtml);
                     if (eps.length) return cb(eps);
-                    cb(parseEpisodesFromHtml(html, pageUrl));
+                    cb(parseEpisodesFromHtml(html));
                 }, function () {
-                    cb(parseEpisodesFromHtml(html, pageUrl));
+                    cb(parseEpisodesFromHtml(html));
                 });
             } else {
-                cb(parseEpisodesFromHtml(html, pageUrl));
+                cb(parseEpisodesFromHtml(html));
             }
         }, function () {
-            smartJsonRequest(net, WORKER_URL + '/?action=episodes&url=' + encodeURIComponent(pageUrl), function (d) {
-                cb(d && d.episodes ? d.episodes : []);
-            }, function () { cb([]); });
+            cb([]);
         });
     }
 
@@ -409,9 +446,17 @@
 
             if (directUrl) { this.loadEp(directUrl); return this.render(); }
 
-            var q = [m.title, m.name, m.original_title, m.original_name].filter(Boolean);
+            var rawQ = [m.title, m.name, m.original_title, m.original_name].filter(Boolean);
+            var q = [];
+            rawQ.forEach(function (item) {
+                if (q.indexOf(item) === -1) q.push(item);
+            });
+
             (function next(i) {
-                if (i >= q.length) return _this.empty('На UAKino не знайдено');
+                if (i >= q.length) {
+                    if (LAST_NET_ERROR && window.Lampa && Lampa.Noty) Lampa.Noty.show('UAKino: ' + LAST_NET_ERROR);
+                    return _this.empty('На UAKino не знайдено');
+                }
                 searchUakino(q[i], net, function (results) {
                     if (results && results.length) _this.showResults(results);
                     else next(i + 1);
@@ -506,7 +551,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '5.5.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '5.6.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
