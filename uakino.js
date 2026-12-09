@@ -12,6 +12,12 @@
             try { return JSON.parse(resp); } catch (e) { return null; }
         }
 
+        // Відповідь схожа на відповідь нашого Worker?
+        function looksValid(p) {
+            return !!(p && typeof p === 'object' &&
+                (p.results || p.episodes || p.stream || p.status !== undefined || p.error));
+        }
+
         function tryFetch() {
             if (typeof fetch !== 'function') return trySilent();
             fetch(url, { method: 'GET', mode: 'cors', credentials: 'omit' })
@@ -48,7 +54,7 @@
             try {
                 net.native(url, function (raw) {
                     var parsed = parseSafe(raw);
-                    if (parsed) onOk(parsed);
+                    if (looksValid(parsed)) onOk(parsed);
                     else tryFetch();
                 }, function () {
                     tryFetch();
@@ -112,10 +118,13 @@
             if (direct) return ok(direct);
         }
 
+        // Як в iframe на сайті: адреса плеєра з "?" в кінці (так спрацював тест на Apple TV)
+        var pageUrl = iframe.indexOf('?') === -1 ? iframe + '?' : iframe;
+
         var attempts = [
             function (next) {
                 if (!net.native) return next();
-                net.native(iframe, function (html) {
+                net.native(pageUrl, function (html) {
                     var s = extractM3u8(typeof html === 'string' ? html : JSON.stringify(html));
                     s ? ok(s) : next();
                 }, next, false, { dataType: 'text', headers: { 'Referer': 'https://uakino.best/' } });
@@ -396,7 +405,7 @@
 
     function init() {
         Lampa.Manifest.plugins = Lampa.Manifest.plugins || [];
-        Lampa.Manifest.plugins.push({ type: 'video', version: '5.4.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
+        Lampa.Manifest.plugins.push({ type: 'video', version: '5.5.0', name: 'UAKino', description: 'Каталог та перегляд UAKino', component: 'uakino_online' });
         if (Lampa.Api && Lampa.Api.sources) Lampa.Api.sources.uakino = createSource();
         Lampa.Component.add('uakino_main', UAKinoMainComponent);
         Lampa.Component.add('uakino_online', PlayerView);
